@@ -88,10 +88,27 @@ static void adoptPng(ps4::CpuPngImage& png, ps4::CpuImage& img) {
 static constexpr int kFramebufferWidth = 1920;
 static constexpr int kFramebufferHeight = 1080;
 
-/// Hint panel geometry. Fixed size fits the four in-stream hint lines.
-static constexpr int kPanelWidth = 760;
-static constexpr int kPanelHeight = 320;
+/// Hint panel geometry. Minimum size fits short hints; initialize() expands
+/// m_panelWidth / m_panelHeight to enclose the measured hint lines so text
+/// never overflows the panel background or bounds() (which MoonlightApp uses
+/// to clear the overlay region when the hint expires).
+static constexpr int kMinPanelWidth = 760;
+static constexpr int kMinPanelHeight = 320;
+static constexpr int kPanelHorizontalPadding = 48;
+static constexpr int kPanelVerticalPadding = 32;
+static constexpr int kScreenHorizontalMargin = 60;
+static constexpr int kMaxPanelWidth = kFramebufferWidth - 2 * kScreenHorizontalMargin;
 static constexpr int kBottomInset = 120;
+
+/// The four in-stream hint lines (shared by initialize() measurement and
+/// render() drawing so panel bounds always match rendered content).
+static const char* const kHintLines[] = {
+    UiStrings::kHelpExitStream,
+    UiStrings::kHelpPsButton,
+    UiStrings::kHelpSelectStart,
+    UiStrings::kHelpMouseEmulation,
+};
+static constexpr size_t kHintLineCount = sizeof(kHintLines) / sizeof(kHintLines[0]);
 
 // ---------------------------------------------------------------------------
 // Construction / Destruction
@@ -129,6 +146,45 @@ bool StreamExitHintRenderer::initialize(ps4::FontRasterizer* fonts) {
         }
     }
 
+    // Measure the hint text block so the panel (and bounds()) always encloses
+    // all four lines with comfortable padding.
+    {
+        const float glyphSize = UiAtlas::kGlyphSize;
+        float baselineY = 0.0f, lineHeight = 0.0f;
+        m_fonts->getHorizontalLayout(ps4::FontRasterizer::FontFace::Regular,
+                                     baselineY, lineHeight);
+        float blockW = 0.0f;
+        float blockH = 0.0f;
+        for (size_t i = 0; i < kHintLineCount; ++i) {
+            const bool hasGlyph = textHasInlineGlyph(kHintLines[i]);
+            const float lineH = hasGlyph ? (lineHeight > glyphSize ? lineHeight : glyphSize)
+                                         : lineHeight;
+            const float w = measureInlineGlyphTextWidth(
+                *m_fonts, ps4::FontRasterizer::FontFace::Regular, kHintLines[i]);
+            if (w > blockW) {
+                blockW = w;
+            }
+            blockH += lineH;
+        }
+        int requiredW = static_cast<int>(blockW + 0.5f) + 2 * kPanelHorizontalPadding;
+        if (requiredW < kMinPanelWidth) {
+            requiredW = kMinPanelWidth;
+        }
+        if (requiredW > kMaxPanelWidth) {
+            requiredW = kMaxPanelWidth;
+        }
+        int requiredH = static_cast<int>(blockH + 0.5f) + 2 * kPanelVerticalPadding;
+        if (requiredH < kMinPanelHeight) {
+            requiredH = kMinPanelHeight;
+        }
+        const int maxPanelH = kFramebufferHeight - kBottomInset - 60;
+        if (requiredH > maxPanelH) {
+            requiredH = maxPanelH;
+        }
+        m_panelWidth = requiredW;
+        m_panelHeight = requiredH;
+    }
+
     m_initialized = true;
     return true;
 }
@@ -139,6 +195,8 @@ void StreamExitHintRenderer::shutdown() {
         free(m_atlasImg.rgba);
     }
     m_atlasImg = ps4::CpuImage();
+    m_panelWidth = kMinPanelWidth;
+    m_panelHeight = kMinPanelHeight;
     m_initialized = false;
 }
 
@@ -152,10 +210,10 @@ bool StreamExitHintRenderer::isInitialized() const {
 
 ps4::Rect StreamExitHintRenderer::bounds() const {
     // The hint panel is centered horizontally and placed near the bottom of
-    // the screen, above the bottom legend area. The panel height is fixed.
-    const int panelX = (kFramebufferWidth - kPanelWidth) / 2;
-    const int panelY = kFramebufferHeight - kBottomInset - kPanelHeight;
-    return ps4::Rect{panelX, panelY, kPanelWidth, kPanelHeight};
+    // the screen, above the bottom legend area.
+    const int panelX = (kFramebufferWidth - m_panelWidth) / 2;
+    const int panelY = kFramebufferHeight - kBottomInset - m_panelHeight;
+    return ps4::Rect{panelX, panelY, m_panelWidth, m_panelHeight};
 }
 
 // ---------------------------------------------------------------------------
@@ -183,31 +241,23 @@ void StreamExitHintRenderer::render(const StreamExitHintRenderState& state,
     // --- Content block ------------------------------------------------------
     // Four left-aligned lines with inline glyphs, centered as a block within
     // the panel (consistent with the Help screen).
-    const char* kLines[] = {
-        UiStrings::kHelpExitStream,
-        UiStrings::kHelpPsButton,
-        UiStrings::kHelpSelectStart,
-        UiStrings::kHelpMouseEmulation,
-    };
-    const size_t kLineCount = sizeof(kLines) / sizeof(kLines[0]);
-
     const float glyphSize = UiAtlas::kGlyphSize;
 
     // --- Measure the block: per-line height and glyph offsets. --------------
-    float lineBaselines[kLineCount];
-    float lineHeights[kLineCount];
-    float lineGlyphYs[kLineCount];
+    float lineBaselines[kHintLineCount];
+    float lineHeights[kHintLineCount];
+    float lineGlyphYs[kHintLineCount];
 
     float blockH = 0.0f;
     float blockW = 0.0f;
 
-    for (size_t i = 0; i < kLineCount; ++i) {
+    for (size_t i = 0; i < kHintLineCount; ++i) {
         float baselineY = 0.0f, lineHeight = 0.0f;
         m_fonts->getHorizontalLayout(ps4::FontRasterizer::FontFace::Regular,
                                      baselineY, lineHeight);
 
         // Lines with inline glyphs need at least the glyph height.
-        const bool hasGlyph = textHasInlineGlyph(kLines[i]);
+        const bool hasGlyph = textHasInlineGlyph(kHintLines[i]);
         const float lineH = hasGlyph ? (lineHeight > glyphSize ? lineHeight : glyphSize)
                                      : lineHeight;
 
@@ -219,7 +269,7 @@ void StreamExitHintRenderer::render(const StreamExitHintRenderState& state,
 
         const float w = drawInlineGlyphText(comp, *m_fonts, m_atlasImg,
                                             ps4::FontRasterizer::FontFace::Regular,
-                                            kLines[i], 0.0f, 0.0f, 0.0f,
+                                            kHintLines[i], 0.0f, 0.0f, 0.0f,
                                             0, 0, 0, false);
         if (w > blockW) {
             blockW = w;
@@ -231,17 +281,25 @@ void StreamExitHintRenderer::render(const StreamExitHintRenderState& state,
     const float leftX = panel.x + (panel.w - blockW) * 0.5f;
     float topY = panel.y + (panel.h - blockH) * 0.5f;
 
+    // Clip text and glyphs to panel bounds so nothing can ever escape bounds()
+    // and leave stale pixels behind in the persistent overlay compositor.
+    const bool clipped = comp.pushClip(panel);
+
     // --- Draw the block. ----------------------------------------------------
-    for (size_t i = 0; i < kLineCount; ++i) {
+    for (size_t i = 0; i < kHintLineCount; ++i) {
         const float textBaseline = topY + lineBaselines[i];
         const float glyphY = topY + lineGlyphYs[i];
 
         drawInlineGlyphText(comp, *m_fonts, m_atlasImg,
                             ps4::FontRasterizer::FontFace::Regular,
-                            kLines[i], leftX, textBaseline, glyphY,
+                            kHintLines[i], leftX, textBaseline, glyphY,
                             UiTheme::kTextR, UiTheme::kTextG, UiTheme::kTextB, true);
 
         topY += lineHeights[i];
+    }
+
+    if (clipped) {
+        comp.popClip();
     }
 }
 

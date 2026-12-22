@@ -78,6 +78,8 @@ public:
 private:
     ps4::FontRasterizer* m_fonts = nullptr;
     ps4::CpuImage m_atlasImg;
+    int m_panelWidth = 760;
+    int m_panelHeight = 320;
     bool m_initialized = false;
 };
 

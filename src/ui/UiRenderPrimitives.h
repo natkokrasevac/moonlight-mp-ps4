@@ -173,6 +173,12 @@ void drawBottomLegendRightAligned(ps4::UiCompositor& comp,
 /// (e.g. "[Options]", "[L3]", "[TouchpadR]").
 bool textHasInlineGlyph(const char* text);
 
+/// Measure the total advance width of a text line that may contain inline
+/// `[GlyphName]` markers without requiring a compositor or atlas image.
+float measureInlineGlyphTextWidth(ps4::FontRasterizer& fonts,
+                                  ps4::FontRasterizer::FontFace face,
+                                  const char* text);
+
 /// Draw a text line that may contain inline `[GlyphName]` markers, rendering
 /// each marker as an atlas glyph. Returns the total advance width. When `draw`
 /// is false, only measures (comp/atlas are unused). `baselineY` is the text

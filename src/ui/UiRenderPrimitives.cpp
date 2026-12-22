@@ -372,12 +372,13 @@ bool textHasInlineGlyph(const char* text) {
     return false;
 }
 
-float drawInlineGlyphText(ps4::UiCompositor& comp, ps4::FontRasterizer& fonts,
-                          const ps4::CpuImage& atlas,
-                          ps4::FontRasterizer::FontFace face,
-                          const char* text, float x, float baselineY,
-                          float glyphY, uint8_t r, uint8_t g, uint8_t b,
-                          bool draw) {
+static float inlineGlyphTextImpl(ps4::UiCompositor* comp,
+                                 ps4::FontRasterizer& fonts,
+                                 const ps4::CpuImage* atlas,
+                                 ps4::FontRasterizer::FontFace face,
+                                 const char* text, float x, float baselineY,
+                                 float glyphY, uint8_t r, uint8_t g, uint8_t b,
+                                 bool draw) {
     float cursorX = x;
     const char* p = text;
     while (*p) {
@@ -392,8 +393,8 @@ float drawInlineGlyphText(ps4::UiCompositor& comp, ps4::FontRasterizer& fonts,
                 }
                 memcpy(seg, p, segLen);
                 seg[segLen] = '\0';
-                if (draw) {
-                    comp.drawText(face, seg, cursorX, baselineY, r, g, b);
+                if (draw && comp) {
+                    comp->drawText(face, seg, cursorX, baselineY, r, g, b);
                 }
                 cursorX += fonts.measureTextWidth(face, seg);
                 p = bracket;
@@ -404,8 +405,8 @@ float drawInlineGlyphText(ps4::UiCompositor& comp, ps4::FontRasterizer& fonts,
                 UiAtlasIcon icon;
                 if (inlineGlyphFromName(p + 1,
                                         static_cast<size_t>(close - p - 1), icon)) {
-                    if (draw) {
-                        drawAtlasIcon(comp, atlas, icon,
+                    if (draw && comp && atlas) {
+                        drawAtlasIcon(*comp, *atlas, icon,
                                       ps4::Rect{static_cast<int>(cursorX),
                                                 static_cast<int>(glyphY),
                                                 static_cast<int>(UiAtlas::kGlyphSize),
@@ -417,21 +418,41 @@ float drawInlineGlyphText(ps4::UiCompositor& comp, ps4::FontRasterizer& fonts,
                 }
             }
             // Not a valid glyph; treat '[' as a literal character.
-            if (draw) {
-                comp.drawText(face, "[", cursorX, baselineY, r, g, b);
+            if (draw && comp) {
+                comp->drawText(face, "[", cursorX, baselineY, r, g, b);
             }
             cursorX += fonts.measureTextWidth(face, "[");
             ++p;
         } else {
             // Draw the rest of the string.
-            if (draw) {
-                comp.drawText(face, p, cursorX, baselineY, r, g, b);
+            if (draw && comp) {
+                comp->drawText(face, p, cursorX, baselineY, r, g, b);
             }
             cursorX += fonts.measureTextWidth(face, p);
             break;
         }
     }
     return cursorX - x;
+}
+
+float measureInlineGlyphTextWidth(ps4::FontRasterizer& fonts,
+                                  ps4::FontRasterizer::FontFace face,
+                                  const char* text) {
+    if (!text) {
+        return 0.0f;
+    }
+    return inlineGlyphTextImpl(nullptr, fonts, nullptr, face, text,
+                               0.0f, 0.0f, 0.0f, 0, 0, 0, false);
+}
+
+float drawInlineGlyphText(ps4::UiCompositor& comp, ps4::FontRasterizer& fonts,
+                          const ps4::CpuImage& atlas,
+                          ps4::FontRasterizer::FontFace face,
+                          const char* text, float x, float baselineY,
+                          float glyphY, uint8_t r, uint8_t g, uint8_t b,
+                          bool draw) {
+    return inlineGlyphTextImpl(&comp, fonts, &atlas, face, text,
+                               x, baselineY, glyphY, r, g, b, draw);
 }
 
 // ---------------------------------------------------------------------------

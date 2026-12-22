@@ -211,7 +211,7 @@ struct GfxManager::Impl {
 
     // --- Synchronization ----------------------------------------------------
     OrbisKernelEqueue flipQueue = 0;  ///< Event queue for flip completion.
-    uint64_t flipCount = 0;           ///< Total flips submitted.
+    uint64_t flipCount = 1;           ///< Next flipArg to submit (1-based).
 };
 
 // ---------------------------------------------------------------------------
@@ -482,7 +482,7 @@ GfxResult GfxManager::initialize() {
     // 10. Establish initial frame state.
     m_frameIndex = 0;
     m_frameActive = false;
-    impl->flipCount = 0;
+    impl->flipCount = 1;
 
     m_state = LifecycleState::Initialized;
     gfxDiagPrint("[gfx] initialization success");
@@ -517,10 +517,16 @@ GfxResult GfxManager::beginFrame() {
                              static_cast<uint32_t>(rc));
         }
 
-        // The flip is complete when the flip status count has advanced past
-        // the flipArg we submitted for this frame.
-        if (flipStatus.flipArg < frame.flipArg) {
-            // Wait on the flip event queue until the flip completes.
+        // Ensure the display has moved *past* this buffer onto a subsequent
+        // buffer before reusing it. When flipStatus.flipArg == frame.flipArg,
+        // this buffer has just flipped ONTO the display and is actively being
+        // scanned out; writing into it now causes front-buffer tearing.
+        // Because present() only advances m_frameIndex after a successful flip
+        // submission, a newer flip (> frame.flipArg) is guaranteed to have
+        // been submitted for the other buffer whenever frame.submitted is true.
+        if (flipStatus.flipArg <= frame.flipArg) {
+            // Wait on the flip event queue until a subsequent flip completes
+            // and releases this buffer from display scanout.
             OrbisKernelEvent evt;
             int32_t count = 0;
             for (;;) {
@@ -536,7 +542,7 @@ GfxResult GfxManager::beginFrame() {
                     return GfxResult(GfxResultCategory::SynchronizationFailure,
                                      static_cast<uint32_t>(rc));
                 }
-                if (flipStatus.flipArg >= frame.flipArg) {
+                if (flipStatus.flipArg > frame.flipArg) {
                     break;
                 }
             }
